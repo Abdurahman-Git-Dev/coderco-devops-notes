@@ -66,4 +66,188 @@ which takes time and resources. A container virtualises the **operating system**
 and only packages the app and its dependencies.
 
 **Real-world link:** my EC2 instance is a VM. In practice, containers often run *on top of* VMs,
-e.g. Docker containers running on an EC2 instance.
+e.g. Docker containers running on an EC2 instance. 
+
+
+## Checking Docker is installed
+
+Once Docker is installed, check it's up and running with these commands:
+
+| Command | What it does |
+|---|---|
+| `docker --version` | Shows the installed Docker version |
+| `docker info` | Shows details about the Docker engine (containers, images, settings) |
+| `docker run hello-world` | Pulls a test image and runs it, confirming Docker works |
+| `docker ps -a` | Lists **all** containers, including stopped ones |
+| `docker images` | Lists the images saved on my machine |
+
+---
+
+## Understanding the Dockerfile
+
+A **Dockerfile** is a set of instructions for building a Docker **image**. The image is then used to create containers.
+
+| Instruction | What it does |
+|---|---|
+| `FROM` | Sets the **base image** to start from (e.g. `python:3.12-slim`) |
+| `WORKDIR` | Sets the **working directory** inside the image for the instructions that follow |
+| `COPY` | Copies files **from my machine** into the image |
+| `RUN` | Runs a command **while building** the image (e.g. `pip install flask`) |
+| `EXPOSE` | Documents which **port** the app listens on |
+| `CMD` | The command that runs **when the container starts** |
+
+### Example: my Flask app
+
+```dockerfile
+FROM python:3.15-slim
+WORKDIR /app
+COPY . .
+RUN pip install flask
+EXPOSE 5002
+CMD ["python", "app.py"]
+```
+
+### Build and run it
+
+```bash
+docker build -t hello-flask .            # build the image (the . means "use this folder")
+docker run -d -p 5002:5002 hello-flask   # run it in the background, mapping port 5002
+docker ps                                # check it's running
+docker stop <container-id>               # stop it
+```
+
+> **RUN vs CMD:** `RUN` happens once, when the image is **built**. `CMD` happens every time a container **starts**.
+
+---
+
+## Docker networking
+
+| Network | What it means |
+|---|---|
+| **Bridge** | The **default**. Containers get their own private network and can talk to each other. Use `-p` to open a port to my machine |
+| **Host** | The container **shares my machine's network** directly, so no `-p` port mapping is needed |
+| **None** | **No network at all**: the container is fully cut off |
+
+## Linking conatainers together
+
+**Goal:** get a Flask app container to talk to a MySQL database container.
+
+### How it works
+Containers on the same **custom network** can find each other **by name**. Docker has a built-in **DNS**, so when Flask asks for `mydb`, Docker turns that name into the MySQL container's IP.
+
+```
+my-custom-network
+├── mydb   (MySQL)
+└── myapp  (Flask) → connects to host="mydb"
+```
+
+### Steps
+
+```bash
+# 1. Create a custom network
+docker network create my-custom-network
+
+# 2. Run MySQL on the network (the name must match host= in app.py)
+docker run -d --name mydb --network my-custom-network -e MYSQL_ROOT_PASSWORD=<your-password> mysql:8
+
+# 3. Build the Flask image
+docker build -t hello.flask.mysql .
+
+# 4. Run Flask on the same network
+docker run -d --name myapp --network my-custom-network -p 5002:5002 -e MYSQL_PASSWORD=<your-password> hello.flask.mysql
+
+# 5. Check both are running
+docker ps
+```
+
+Then open `http://localhost:5002`. It showed: *"Hello, World! MySQL version: 8.4.13"*, which proves the two containers are talking ✅
+
+### Dockerfile
+
+```dockerfile
+FROM python:3.12-slim
+RUN apt-get update && apt-get install -y gcc pkg-config default-libmysqlclient-dev && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY . .
+RUN pip install flask mysqlclient
+EXPOSE 5002
+CMD ["python", "app.py"]
+```
+
+- `mysqlclient` is partly written in **C**, so it needs **build tools** (`gcc` etc.) that the `slim` image doesn't include
+- The pip package is `mysqlclient`, but in Python you `import MySQLdb`
+
+### Key flags
+
+| Flag | Meaning |
+|---|---|
+| `-d` | Detached: run in the background |
+| `--name` | Give the container a name (used for DNS on the network) |
+| `--network` | Which network to join |
+| `-p 5002:5002` | Map my machine's port → the container's port |
+| `-e` | Set an **environment variable** (e.g. passwords) |
+
+### Debugging lessons
+- **"Unable to find image locally"**: the image wasn't built, or the name doesn't match → run `docker images` to check
+- **Container missing from `docker ps`**: it crashed → run **`docker logs <name>`** to see why (mine was a missing `)`)
+- **"Name already in use"**: remove the old container first with `docker rm <name>`
+- **`mysql:5.7` fails on Apple-chip Macs**: it has no ARM version, so use `mysql:8`
+- **Layer caching**: unchanged steps show `CACHED`, so rebuilds are much faster
+
+### Security
+I never hardcode passwords. `app.py` reads the password from an **environment variable** (`os.environ.get("MYSQL_PASSWORD")`), passed in with `-e` when the container runs.
+
+
+
+## Docker Compose
+
+**Docker Compose** lets you define and run **multiple containers together** using **one file** and **one command**. It **automatically creates a network** for them, so they can reach each other by service name.
+
+👶 Instead of typing a long `docker run` command for every container, you write them all down once in a file and start everything together.
+
+### Key features
+
+| Feature | What it means |
+|---|---|
+| **`compose.yaml` file** | One YAML file that describes all the containers (services), ports, networks and environment variables |
+| **Simple commands** | Start or stop the whole app with one command |
+| **Automatic networking** | Compose creates a network, and services find each other **by name** (no `docker network create` needed) |
+
+### Example: my Flask + MySQL app
+
+```yaml
+services:
+  mydb:
+    image: mysql:8
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD}
+
+  myapp:
+    build: .
+    ports:
+      - "5002:5002"
+    environment:
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    depends_on:
+      - mydb
+```
+
+- `build: .` → build the image from the Dockerfile in this folder
+- `depends_on` → start `mydb` **before** `myapp`
+- `${MYSQL_PASSWORD}` → read from a `.env` file (which is in `.gitignore`, so it's never pushed)
+
+> This one file replaces: `docker network create` + 2× `docker run` + `docker build` 🙌
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `docker compose up -d` | Build (if needed) and start everything in the background |
+| `docker compose ps` | List the running services |
+| `docker compose logs` | Show the logs from all services |
+| `docker compose down` | Stop and remove the containers **and** the network |
+
+### Why it matters
+- **Makes development and testing easier**: the whole app starts with one command
+- **Ensures consistency**: everyone runs the exact same setup from the same file
+- **Enhances teamwork**: the `compose.yaml` lives in Git, so the whole team shares it

@@ -251,3 +251,147 @@ services:
 - **Makes development and testing easier**: the whole app starts with one command
 - **Ensures consistency**: everyone runs the exact same setup from the same file
 - **Enhances teamwork**: the `compose.yaml` lives in Git, so the whole team shares it
+
+## Docker registries
+
+A **Docker registry** is where images are **stored and shared** when they're not on your machine. Think of it as an **app store for Docker images** 🏪.
+
+### Key features
+| Type | Meaning | Example |
+|---|---|---|
+| **Public registry** | Anyone can pull the images | Docker Hub |
+| **Private registry** | Only people with permission can pull | Amazon ECR |
+
+### Why registries matter in DevOps
+- **Streamline deployment**: servers **pull** a ready-made image instead of building it
+- **Enhance collaboration**: the whole team pulls the exact same image
+- **Ensure consistency**: the same image runs in dev, test and production
+- **Fit into CI/CD**: pipelines build the image, push it to a registry, then deploy it
+
+> Workflow: **build → tag → push → pull → run**
+
+---
+
+### Docker Hub (public)
+**Docker Hub** is the most popular public registry. When you run `docker pull nginx`, it comes from here.
+
+```bash
+docker login                                   # log in (use a Personal Access Token, not your password)
+docker build -t <username>/flask-mysql:v1 .    # build and name the image
+docker push <username>/flask-mysql:v1          # upload it
+docker pull <username>/flask-mysql:v1          # download it anywhere
+```
+
+- Image name format: `username/repo-name:tag` (like a delivery address )
+- Repo names must be **lowercase**, with no spaces
+
+---
+
+### Keeping secrets out of images: `.dockerignore`
+`COPY . .` copies **everything** in the folder into the image, **including `.env`** . A public image would then leak the password.
+
+`.dockerignore` (same folder as the Dockerfile):
+```
+.env
+```
+
+| File | Protects |
+|---|---|
+| `.gitignore` | What goes to **GitHub** |
+| `.dockerignore` | What goes into the **image** (and so onto a registry) |
+
+---
+
+### Amazon ECR (private)
+**Amazon ECR** (Elastic Container Registry) is AWS's private registry. Access is controlled by **IAM**, and images sit close to AWS servers (EC2, ECS, EKS).
+
+**Setup:**
+1. Install the AWS CLI → check with `aws --version`
+2. Log in: `aws login` (pick region `eu-west-2`, then sign in through the browser)
+3. Create a **private repository** in the console (ECR → Create repository)
+
+**Push commands** (AWS gives you these under **"View push commands"**):
+```bash
+# 1. Log Docker into ECR (the token lasts 12 hours)
+aws ecr get-login-password --region eu-west-2 | docker login --username AWS --password-stdin <account-id>.dkr.ecr.eu-west-2.amazonaws.com
+
+# 2. Build
+docker build -t flask-mysql .
+
+# 3. Tag with the ECR address
+docker tag flask-mysql:latest <account-id>.dkr.ecr.eu-west-2.amazonaws.com/flask-mysql:latest
+
+# 4. Push
+docker push <account-id>.dkr.ecr.eu-west-2.amazonaws.com/flask-mysql:latest
+```
+
+| | Docker Hub | Amazon ECR |
+|---|---|---|
+| Owner | Docker | AWS |
+| Default | Public | **Private**  |
+| Log in with | Docker username/token | AWS credentials |
+| Best for | Sharing publicly | Apps running on AWS |
+
+---
+
+### Running the image from ECR (pull, don't build)
+```bash
+docker network create my-app-network
+
+docker run -d --name db --network my-app-network -e MYSQL_ROOT_PASSWORD=<password> mysql:8
+
+docker run -p 5002:5002 --network my-app-network -e MYSQL_PASSWORD=<password> <account-id>.dkr.ecr.eu-west-2.amazonaws.com/flask-mysql:latest
+```
+Then open `localhost:5002` → *"Hello, World! MySQL version: 8.x"* 
+
+**Same thing with Compose:** swap `build: .` for `image:`
+```yaml
+services:
+  web:
+    image: <account-id>.dkr.ecr.eu-west-2.amazonaws.com/flask-mysql:latest
+    ports:
+      - "5002:5002"
+    environment:
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    depends_on:
+      - db
+
+  db:
+    image: mysql:8
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD}
+```
+- `build: .` = make the image here from the Dockerfile
+- `image:` = pull the finished image from a registry (how real servers deploy )
+
+---
+
+### How it all connects
+| Piece | Job |
+|---|---|
+| `app.py` | The code: asks MySQL for its version |
+| Image | `app.py` + Python + Flask packed together  |
+| Container | The image **running** |
+| `db` container | MySQL, the database 🗄️ |
+| `my-app-network` | Private network where containers find each other **by name** (Docker DNS) |
+| `-p 5002:5002` | The door from my Mac into the app container 🚪 |
+
+> The container **name** (`db`) must match `host=` in `app.py`, and the `depends_on` / service name in Compose.
+
+---
+
+### Debugging lessons
+- **`No such image`** → the image wasn't built yet, or the name doesn't match exactly
+- **`docker push ...:v1.`** → a trailing dot breaks the tag (the `.` only goes on `docker build`)
+- **`command not found: aws`** → AWS CLI not installed; open a **new terminal** after installing
+- **`password is empty`** → the `aws` part of the command failed, so Docker got no token
+- **`container name is already in use`** → remove the old one with `docker rm -f <name>`
+- **App can't reach the database** → both containers must be on the **same custom network**, and the names must match
+- **`172.x.x.x` doesn't load in the browser** → that's the container's private IP; use `localhost:<port>` instead
+- **`docker-compose` vs `docker compose`** → old vs new syntax; both work, and the space version is the modern one
+
+### Security notes 
+- Never put **passwords, AWS access keys or account IDs** in files you push; use placeholders
+- `.env` is in **both** `.gitignore` and `.dockerignore`
+- Logging in as **root** is fine for learning, but real teams use **IAM users** with limited permissions
+- **Delete ECR repos** you don't need, to save credits 

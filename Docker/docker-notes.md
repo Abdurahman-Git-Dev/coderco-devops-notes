@@ -395,3 +395,171 @@ services:
 - `.env` is in **both** `.gitignore` and `.dockerignore`
 - Logging in as **root** is fine for learning, but real teams use **IAM users** with limited permissions
 - **Delete ECR repos** you don't need, to save credits 
+
+## Important Docker commands to know
+
+### Images
+| Command | What it does |
+|---|---|
+| `docker images` | Lists all the images on my machine |
+| `docker inspect <image-id>` | Shows detailed info about an image (layers, env vars, ports, settings) |
+| `docker rmi <image-id>` | Removes an image I don't need |
+| `docker system prune` | Cleans up **stopped containers, unused networks, dangling images and build cache** |
+| `docker system prune -a` | Same, but also removes **every image not used by a container** ⚠️ |
+
+### Containers
+| Command | What it does |
+|---|---|
+| `docker ps` | Lists **running** containers |
+| `docker ps -a` | Lists **all** containers, including stopped ones |
+| `docker logs <name>` | Shows a container's output (first stop when something crashes 🔍) |
+| `docker exec -it <name> bash` | Opens a terminal **inside** a running container |
+| `docker stop <name>` | Stops a container |
+| `docker rm <name>` | Deletes a stopped container (`-f` to force-remove a running one) |
+
+> **Dangling image** = an old image with no name/tag left (shows as `<none>`), usually from rebuilding.
+
+---
+
+## Making images lighter: multi-stage builds
+
+A **multi-stage build** uses **more than one `FROM`** in a Dockerfile:
+- **Stage 1 (builder):** has all the heavy tools needed to **build** the app (compilers etc.)
+- **Stage 2 (final):** a clean, light image that **only copies across what the app needs to run**
+
+The build tools stay behind in stage 1, so they never end up in the final image. 🧳
+
+👶 Like **baking in a messy kitchen** 🧑‍🍳 and only putting the **finished cake** in the box 🎂. The mixing bowls and flour stay in the kitchen.
+
+### Why smaller images matter
+- ⚡ **Quicker to pull** from a registry
+- 🚀 **Quicker to deploy**
+- 💾 **Take up less disk space** (and cost less to store in ECR)
+- 🔒 **More secure**: fewer tools inside means less for an attacker to use
+
+### Example idea (my Flask + MySQL app)
+My app needs `gcc` only to **build** `mysqlclient`, not to run it, which makes it a good fit for multi-stage:
+
+```dockerfile
+# Stage 1: build
+FROM python:3.12-slim AS builder
+RUN apt-get update && apt-get install -y gcc pkg-config default-libmysqlclient-dev && rm -rf /var/lib/apt/lists/*
+RUN pip wheel --wheel-dir /wheels flask mysqlclient
+
+# Stage 2: final (no gcc!)
+FROM python:3.12-slim
+RUN apt-get update && apt-get install -y libmariadb3 && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=builder /wheels /wheels
+RUN pip install --no-cache-dir /wheels/* && rm -rf /wheels
+COPY . .
+EXPOSE 5002
+CMD ["python", "app.py"]
+```
+
+- `AS builder` → gives stage 1 a name
+- `COPY --from=builder` → takes files **from stage 1** into the final image
+- Compare sizes with `docker images` before and after 
+
+
+## Today's commands (multi-stage builds and image names)
+
+```bash
+docker build -t my-sql-flask:multistage .   # build the image with a name and tag
+docker images                               # list all images and compare sizes
+docker images my-sql-flask:multistage       # show just this one image
+docker inspect <image-id>                   # full details about an image
+docker rmi <image-id>                       # delete an image
+docker system prune                         # clean up stopped containers, unused networks, dangling images
+```
+
+### Image names: 3 parts
+```
+<username-or-registry> / <name> : <tag>
+abdurahmandocker       / flask-mysql : v1
+```
+- **Where**: only needed when pushing to Docker Hub or ECR
+- **Name**: any label you like (lowercase, no spaces), e.g. `arsenal-team`
+- **Tag**: the version, defaults to `latest`
+- The image name has **nothing to do** with `app.py`. It's just a label
+
+### Multi-stage Dockerfile
+```dockerfile
+## Stage 1: build (heavy tools)
+FROM python:3.12-slim AS build
+RUN apt-get update && apt-get install -y gcc pkg-config default-libmysqlclient-dev && rm -rf /var/lib/apt/lists/*
+RUN pip install --prefix=/install flask mysqlclient
+
+## Stage 2: final (light)
+FROM python:3.12-slim
+RUN apt-get update && apt-get install -y libmariadb3 && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=build /install /usr/local
+COPY . .
+EXPOSE 5002
+CMD ["python", "app.py"]
+```
+- Stage names should be **lowercase** (`AS build`), or Docker shows a warning
+- `pip install` saves packages in Python's own folder, **not** `/app`, so copy them across with `--prefix=/install`
+- If `apt-get` says `Unable to locate package`, check the error above it. `Unable to connect` = an **internet problem**, not your code. Just retry
+
+### Why Flask?
+Flask turns Python into a **website**. Without it, `app.py` could talk to MySQL, but a browser couldn't reach it.
+
+---
+
+## Templates (copy and fill in)
+
+### app.py: basic Flask app
+```python
+from flask import Flask                 # import Flask
+
+app = Flask(__name__)                   # create the app (always __name__, exactly like this)
+
+@app.route('/')                         # web address (/ = homepage)
+def home():                             # function name: any name you like
+    return 'Hello, world!'              # what the page shows
+
+if __name__ == '__main__':
+    app.run(host='0.0.0.0', port=5002)  # 0.0.0.0 = reachable from outside the container
+```
+
+### Dockerfile: Python app
+```dockerfile
+FROM python:3.12-slim                   # base image (always first)
+WORKDIR /app                            # folder inside the image
+RUN apt-get update && apt-get install -y <system-tools> && rm -rf /var/lib/apt/lists/*
+COPY . .                                # copy my code in
+RUN pip install <python-packages>       # install Python packages
+EXPOSE <port>                           # the port the app uses
+CMD ["python", "app.py"]                # runs when the container starts (usually last)
+```
+> Rarely-changing steps at the top, often-changing ones lower down (layer caching).
+
+### docker-compose.yml: app + database
+```yaml
+services:
+  web:
+    build: .                            # build from my Dockerfile...
+    # image: <registry>/<name>:<tag>    # ...OR pull a ready-made image
+    ports:
+      - "<my-mac-port>:<container-port>"
+    environment:
+      DB_PASSWORD: ${DB_PASSWORD}       # read from .env
+    depends_on:
+      - <db-name>
+
+  <db-name>:                            # MUST match host= in app.py
+    image: mysql:8
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
+```
+
+### .env (never pushed)
+```
+DB_PASSWORD=<your-password>
+```
+
+### The name rule 🏷️
+DB service name in Compose (or `--name` with `docker run`) **=** `host=` in `app.py`.
+Any name works, but it must match in both places. Then **rebuild**, because `app.py` is baked into the image.

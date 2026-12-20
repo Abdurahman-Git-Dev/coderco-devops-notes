@@ -7,7 +7,7 @@ CONTENTS
 
 
 WHAT ARE CONTAINERS?
-A container packages an application **together with everything it needs to run**
+- A container packages an application **together with everything it needs to run**
 (code, libraries, runtime, settings), so it **runs the same on any machine**.
 Each container is isolated and has their own environment for each application.
 
@@ -563,3 +563,143 @@ DB_PASSWORD=<your-password>
 ### The name rule 🏷️
 DB service name in Compose (or `--name` with `docker run`) **=** `host=` in `app.py`.
 Any name works, but it must match in both places. Then **rebuild**, because `app.py` is baked into the image.
+
+### Advanced topics overview
+- Container **orchestration**: managing lots of containers across lots of machines
+- The difference between **Docker Swarm** and **Kubernetes**
+- **Why and when** to use container orchestration tools
+
+---
+
+## What is container orchestration?
+So far I've run a few containers on **one machine** with Docker Compose. In real companies, apps can run **hundreds of containers** across **many servers**. An orchestration tool **manages them automatically**:
+- decides **which server** each container runs on
+- **restarts** containers that crash
+- **adds or removes** containers when traffic goes up or down
+- spreads traffic across them (**load balancing**)
+
+> Analogy: Docker Compose is a **manager for one café**. An orchestration tool is the **head office running a whole chain of cafés**. It opens new branches when it's busy and replaces staff who don't turn up.
+
+---
+
+## Brief overview of Kubernetes
+- An open-source tool (originally built by **Google**) for managing a **fleet of containers**
+- Often shortened to **K8s** (K + 8 letters + s)
+- The **industry standard** for container orchestration
+- Runs on any cloud: AWS (**EKS**), Google Cloud (**GKE**), Azure (**AKS**), or your own servers
+
+---
+
+## Docker Swarm vs Kubernetes
+
+| | Docker Swarm | Kubernetes |
+|---|---|---|
+| **Auto-scaling** | No built-in auto-scaling (scale manually) | Auto-scales based on demand |
+| **Community** | Good | Huge and very active |
+| **Setting up a cluster** | Easy and quick | More challenging and complex |
+| **API** | Uses the **Docker API** (limited to Docker's features) | Has its **own API**, not limited to Docker |
+| **Learning curve** | Gentle: feels like Docker Compose | Steep: lots of new concepts |
+| **Best for** | Small to medium projects, simple setups | Large-scale, production systems |
+| **Used by companies** | Less common now | Industry standard |
+
+> Swarm = simple and quick to start. Kubernetes = more powerful and more widely used, but harder to learn.
+
+---
+
+## Why use orchestration tools?
+- **Manage large-scale deployments**: hundreds of containers across many servers
+- **High availability**: if a server or container fails, the app keeps running
+- **Auto-scaling**: adds containers when busy, removes them when quiet (saves money)
+- **Self-healing / recovery**: crashed containers are restarted or replaced automatically
+- **Simplifies operations**: describe what you want in a file, and the tool makes it happen
+- **Reliability**: less manual work means fewer human mistakes
+- **Resource utilisation**: packs containers onto servers efficiently, so less waste
+
+### When do you need one?
+| Situation | Tool |
+|---|---|
+| A few containers on one machine (learning, local dev) | **Docker Compose** |
+| A small app across a few servers, kept simple | **Docker Swarm** |
+| A large production app that needs scaling and high availability | **Kubernetes** |
+
+
+
+## Docker command cheat sheet
+
+### Setup and checks
+| Command | What it does |
+|---|---|
+| `docker --version` | Shows the installed Docker version |
+| `docker info` | Shows details about the Docker engine |
+| `docker run hello-world` | Test run: pulls a tiny image and runs it to confirm Docker works |
+
+### Images
+| Command | What it does |
+|---|---|
+| `docker build -t <name>:<tag> .` | Builds an image from the Dockerfile in this folder (`.` = this folder) |
+| `docker images` | Lists all images on my machine |
+| `docker inspect <image-id>` | Shows full details about an image |
+| `docker rmi <image-id>` | Deletes an image |
+| `docker image prune` | Deletes dangling (`<none>`) images |
+| `docker tag <image> <new-name>:<tag>` | Gives an image a new name/label (e.g. a registry address) |
+
+### Containers
+| Command | What it does |
+|---|---|
+| `docker run <image>` | Creates and starts a new container |
+| `docker run -d <image>` | Runs it in the background (detached) |
+| `docker run -p 5002:5002 <image>` | Maps my Mac's port to the container's port |
+| `docker run --name <name> <image>` | Gives the container a name |
+| `docker run --network <network> <image>` | Puts the container on a network |
+| `docker run -e KEY=value <image>` | Passes an environment variable (e.g. a password) |
+| `docker ps` | Lists running containers |
+| `docker ps -a` | Lists all containers, including stopped ones |
+| `docker stop <name>` | Stops a container |
+| `docker start <name>` | Starts a stopped container again |
+| `docker rm <name>` | Deletes a stopped container |
+| `docker rm -f <name>` | Force-deletes a container, even if running |
+| `docker logs <name>` | Shows a container's output (first stop when something crashes) |
+| `docker exec -it <name> bash` | Opens a terminal inside a running container (`exit` to leave) |
+
+### Networks
+| Command | What it does |
+|---|---|
+| `docker network create <name>` | Creates a custom network (containers can find each other by name) |
+| `docker network ls` | Lists networks (`bridge`, `host`, `none` + custom ones) |
+| `docker network inspect <name>` | Shows which containers are on a network, and their IPs |
+
+### Registries (Docker Hub / ECR)
+| Command | What it does |
+|---|---|
+| `docker login` | Logs in to Docker Hub |
+| `docker logout` | Logs out |
+| `docker push <name>:<tag>` | Uploads an image to a registry |
+| `docker pull <name>:<tag>` | Downloads an image from a registry |
+| `aws --version` | Checks the AWS CLI is installed |
+| `aws login` | Logs the AWS CLI in through the browser |
+| `aws ecr get-login-password --region eu-west-2 \| docker login --username AWS --password-stdin <account-id>.dkr.ecr.eu-west-2.amazonaws.com` | Logs Docker in to ECR (token lasts 12 hours) |
+
+### Docker Compose
+| Command | What it does |
+|---|---|
+| `docker compose up` | Starts everything in `docker-compose.yml` (shows live logs; Ctrl+C stops it) |
+| `docker compose up -d` | Starts everything in the background |
+| `docker compose up --build` | Rebuilds images first (use after changing code) |
+| `docker compose ps` | Lists the Compose containers |
+| `docker compose logs` | Shows logs from all services |
+| `docker compose config` | Shows the final config, with `.env` values filled in |
+| `docker compose down` | Stops and removes the containers and the network |
+
+> `docker-compose` (with a hyphen) is the old version of the command; `docker compose` (with a space) is the modern one.
+
+### Clean-up
+| Command | What it does |
+|---|---|
+| `docker system prune` | Removes stopped containers, unused networks, dangling images and build cache |
+| `docker system prune -a` | Same, plus every image not used by a container (careful) |
+
+### Images vs containers
+- `docker images` = what's **saved** (the recipes)
+- `docker ps` = what's **running** right now
+- `docker run` = start a **new** container
+- `docker exec` = go into a container that's **already running**

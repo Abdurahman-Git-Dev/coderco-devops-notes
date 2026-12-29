@@ -90,3 +90,5 @@ nslookup abdurahman23.co.uk      # check the A record resolves
 - Attach an **Elastic IP**, so the public IP doesn't change if the instance restarts
 - Replace the default page with my own HTML
 - Recreate the whole setup with **Terraform** (Infrastructure as Code)
+
+> Note: the EC2 instance has been terminated to avoid ongoing costs. The screenshots show the project running.s
